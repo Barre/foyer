@@ -651,6 +651,84 @@ where
         try_cancel!(self, span, record_hybrid_remove_threshold);
     }
 
+    /// Wait for all pending storage operations to complete.
+    ///
+    /// This ensures that all in-flight writes, deletes, and flushes have been
+    /// processed. Useful when you need strict consistency guarantees.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// // Ensure deletion is complete before reading
+    /// cache.remove(&key);
+    /// cache.sync().await;
+    /// assert!(cache.get(&key).await?.is_none());
+    /// ```
+    pub async fn sync(&self) {
+        self.storage.wait().await
+    }
+
+    /// Remove a cached entry with the given key and wait for the operation to complete.
+    ///
+    /// This is equivalent to calling `remove()` followed by `sync()`, ensuring
+    /// that the deletion is fully processed before returning.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// // Atomic delete operation
+    /// cache.remove_sync(&key).await;
+    /// // At this point, the key is guaranteed to be removed
+    /// ```
+    pub async fn remove_sync<Q>(&self, key: &Q)
+    where
+        Q: Hash + Equivalent<K> + ?Sized + Send + Sync + 'static,
+    {
+        self.remove(key);
+        self.sync().await
+    }
+
+    /// Insert a cache entry and wait for any pending operations to complete.
+    ///
+    /// This is equivalent to calling `insert()` followed by `sync()`, ensuring
+    /// that any previous value with the same key is fully removed before returning.
+    /// This prevents race conditions when overwriting existing entries.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// // Atomic insert operation that safely overwrites
+    /// let entry = cache.insert_sync(key, new_value).await;
+    /// // At this point, the old value (if any) is guaranteed to be gone
+    /// ```
+    pub async fn insert_sync(&self, key: K, value: V) -> HybridCacheEntry<K, V, S> {
+        let entry = self.insert(key, value);
+        self.sync().await;
+        entry
+    }
+
+    /// Insert a cache entry with properties and wait for any pending operations to complete.
+    ///
+    /// This is equivalent to calling `insert_with_properties()` followed by `sync()`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// // Atomic insert with custom properties
+    /// let props = HybridCacheProperties::default().with_location(Location::InMem);
+    /// let entry = cache.insert_with_properties_sync(key, value, props).await;
+    /// ```
+    pub async fn insert_with_properties_sync(
+        &self,
+        key: K,
+        value: V,
+        properties: HybridCacheProperties,
+    ) -> HybridCacheEntry<K, V, S> {
+        let entry = self.insert_with_properties(key, value, properties);
+        self.sync().await;
+        entry
+    }
+
     /// Check if the hybrid cache contains a cached entry with the given key.
     ///
     /// `contains` may return a false-positive result if there is a hash collision with the given key.
